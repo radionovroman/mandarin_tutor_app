@@ -5,6 +5,7 @@ ROOT = Path(__file__).parent
 DATA_FILE = ROOT / "data" / "mandarin_vocab.json"
 AUDIO_FILE = ROOT / "src" / "audio.js"
 STORAGE_FILE = ROOT / "src" / "storage.js"
+TRACING_FILE = ROOT / "src" / "tracing.js"
 UI_FILE = ROOT / "src" / "ui.js"
 OUT_FILE = ROOT / "dist" / "mandarin_tutor.html"
 
@@ -12,6 +13,7 @@ def main():
     vocab = json.loads(DATA_FILE.read_text(encoding="utf-8"))
     audio_js = AUDIO_FILE.read_text(encoding="utf-8")
     storage_js = STORAGE_FILE.read_text(encoding="utf-8")
+    tracing_js = TRACING_FILE.read_text(encoding="utf-8")
     ui_js = UI_FILE.read_text(encoding="utf-8")
 
     html = f"""<!DOCTYPE html>
@@ -123,6 +125,12 @@ def main():
     .lab-grid {{ display: grid; grid-template-columns: 1fr; gap: 12px; }}
     @media (min-width: 700px) {{ .lab-grid {{ grid-template-columns: 1fr 1fr; }} }}
     .drill-output {{ background: var(--surface-alt); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 0.84rem; white-space: pre-wrap; margin-top: 10px; min-height: 90px; }}
+    .trace-wrap {{ max-width: 560px; margin: 0 auto; text-align: center; }}
+    .trace-chars {{ display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 12px 0; }}
+    .trace-char-btn {{ min-width: 42px; height: 42px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 1.25rem; font-weight: 700; cursor: pointer; }}
+    .trace-char-btn.active {{ background: var(--primary); border-color: var(--primary); color: #fff; }}
+    .trace-canvas-box {{ display: flex; justify-content: center; margin: 12px 0; }}
+    #traceCanvas {{ border: 2px solid #cbd5e1; border-radius: 14px; background: #fff; touch-action: none; cursor: crosshair; box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.05); }}
     .ai-drawer {{ margin-top: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }}
     .ai-drawer-toggle {{ width: 100%; padding: 12px 14px; border: none; background: #0f172a; color: #fff; font-size: 0.85rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: space-between; text-align: left; }}
     .ai-drawer-body {{ padding: 12px 14px; border-top: 1px solid var(--border); background: var(--surface-alt); }}
@@ -162,6 +170,7 @@ def main():
       <button type="button" class="tab-btn" data-tab="flashcards">Flashcards</button>
       <button type="button" class="tab-btn" data-tab="quiz">Quiz</button>
       <button type="button" class="tab-btn" data-tab="builder">Sentence Builder</button>
+      <button type="button" class="tab-btn" data-tab="trace">Tracing</button>
       <button type="button" class="tab-btn" data-tab="learned">Learned &amp; Review (<span id="learnedTabCount">0</span>)</button>
       <button type="button" class="tab-btn" data-tab="lab">AI Drills &amp; Writing Lab</button>
     </nav>
@@ -344,6 +353,32 @@ def main():
       </div>
     </section>
 
+    <section id="panel-trace" class="tab-panel">
+      <div class="card trace-wrap">
+        <div class="section-title">
+          <span>Character Tracing</span>
+          <span class="badge badge-primary" id="traceProgress">1 / 1</span>
+        </div>
+        <select id="traceEntrySelect" class="select" aria-label="Select entry to trace"></select>
+        <div id="traceMeta" style="margin-top:8px;">
+          <div class="pinyin-text" id="tracePinyin"></div>
+          <div class="en-text" id="traceEn"></div>
+        </div>
+        <div id="traceChars" class="trace-chars"></div>
+        <div class="trace-canvas-box">
+          <canvas id="traceCanvas" width="320" height="320" aria-label="Character tracing canvas"></canvas>
+        </div>
+        <div class="bottom-bar">
+          <button type="button" class="btn btn-sm" id="tracePrevCharBtn">Prev Char</button>
+          <button type="button" class="btn btn-sm" id="traceNextCharBtn">Next Char</button>
+          <button type="button" class="btn btn-sm btn-info" id="traceListenBtn">Listen</button>
+          <button type="button" class="btn btn-sm btn-toggle on" id="traceGuideBtn">Guide: ON</button>
+          <button type="button" class="btn btn-sm" id="traceUndoBtn">Undo</button>
+          <button type="button" class="btn btn-sm btn-warning" id="traceClearBtn">Clear</button>
+        </div>
+      </div>
+    </section>
+
     <section id="panel-learned" class="tab-panel">
       <div class="card">
         <div class="section-title">
@@ -433,6 +468,7 @@ def main():
   <script>window.__SEED_VOCAB__ = {json.dumps(vocab, ensure_ascii=False)};</script>
   <script>{audio_js}</script>
   <script>{storage_js}</script>
+  <script>{tracing_js}</script>
   <script>{ui_js}</script>
 </body>
 </html>
@@ -447,6 +483,7 @@ def main():
         "importModal",
         "aiDrawerToggle",
         "builderActiveView",
+        "traceCanvas",
     ]
     for req_id in required_ids:
         assert f'id="{req_id}"' in html, f"Build invariant failed: missing #{req_id}"
