@@ -1,0 +1,16 @@
+# Working with git
+create .gitignore first
+#Initialize local Git right after your baseline build (before adding features):
+
+git init
+printf "dist/\n.DS_Store\n" > .gitignore
+git add .
+git commit -m "Baseline Mandarin tutor modular build + dist"
+
+#(If you want dist/mandarin_tutor.html tracked in Git for quick rollbacks too, omit dist/ from .gitignore.)
+Connect a remote (e.g., private GitHub repo) once the baseline is committed:
+git remote add origin <your-private-repo-url>
+git branch -M main
+git push -u origin main
+
+#After that, your daily loop is simply: edit a module → python3 build.py → test in browser → git diff → git commit.
