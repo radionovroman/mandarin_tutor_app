@@ -130,6 +130,9 @@ def main():
     .trace-char-btn {{ min-width: 42px; height: 42px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 1.25rem; font-weight: 700; cursor: pointer; }}
     .trace-char-btn.active {{ background: var(--primary); border-color: var(--primary); color: #fff; }}
     .trace-canvas-box {{ display: flex; justify-content: center; margin: 12px 0; }}
+    .trace-status {{ min-height: 20px; font-size: 0.78rem; font-weight: 600; color: var(--muted); margin-bottom: 6px; }}
+    .trace-status.ok {{ color: #065f46; }}
+    .trace-status.err {{ color: #991b1b; }}
     #traceCanvas {{ border: 2px solid #cbd5e1; border-radius: 14px; background: #fff; touch-action: none; cursor: crosshair; box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.05); }}
     .ai-drawer {{ margin-top: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }}
     .ai-drawer-toggle {{ width: 100%; padding: 12px 14px; border: none; background: #0f172a; color: #fff; font-size: 0.85rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: space-between; text-align: left; }}
@@ -365,6 +368,7 @@ def main():
           <div class="en-text" id="traceEn"></div>
         </div>
         <div id="traceChars" class="trace-chars"></div>
+        <div id="traceStatus" class="trace-status"></div>
         <div class="trace-canvas-box">
           <canvas id="traceCanvas" width="320" height="320" aria-label="Character tracing canvas"></canvas>
         </div>
@@ -373,6 +377,7 @@ def main():
           <button type="button" class="btn btn-sm" id="traceNextCharBtn">Next Char</button>
           <button type="button" class="btn btn-sm btn-info" id="traceListenBtn">Listen</button>
           <button type="button" class="btn btn-sm btn-toggle on" id="traceGuideBtn">Guide: ON</button>
+          <button type="button" class="btn btn-sm btn-primary" id="traceHintBtn">Hint Order</button>
           <button type="button" class="btn btn-sm" id="traceUndoBtn">Undo</button>
           <button type="button" class="btn btn-sm btn-warning" id="traceClearBtn">Clear</button>
         </div>

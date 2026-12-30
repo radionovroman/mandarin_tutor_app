@@ -563,6 +563,13 @@
     if (state.traceEntryId) sel.value = state.traceEntryId;
   }
 
+  function setTraceStatus(text, tone) {
+    const el = document.getElementById("traceStatus");
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "trace-status" + (tone === "ok" || tone === "err" ? " " + tone : "");
+  }
+
   function renderTrace() {
     if (!window.TraceEngine) return;
     populateTraceSelect();
@@ -588,6 +595,8 @@
     gBtn.classList.toggle("on", gOn);
     gBtn.classList.toggle("off", !gOn);
 
+    window.TraceEngine.setStatusCallback(setTraceStatus);
+    setTraceStatus("", "muted");
     window.TraceEngine.mount(activeChar);
     updateAiContextLabel();
   }
@@ -628,6 +637,18 @@
     gBtn.textContent = "Guide: " + (next ? "ON" : "OFF");
     gBtn.classList.toggle("on", next);
     gBtn.classList.toggle("off", !next);
+  });
+  document.getElementById("traceHintBtn").addEventListener("click", async () => {
+    if (!window.TraceEngine || !window.TraceEngine.playHint) return;
+    window.TraceEngine.setGuide(true);
+    const gBtn = document.getElementById("traceGuideBtn");
+    gBtn.textContent = "Guide: ON";
+    gBtn.classList.toggle("on", true);
+    gBtn.classList.toggle("off", false);
+    const played = await window.TraceEngine.playHint();
+    if (!played) {
+      toast("Stroke data unavailable offline for this character");
+    }
   });
   document.getElementById("traceUndoBtn").addEventListener("click", () => {
     if (window.TraceEngine) window.TraceEngine.undo();
