@@ -15,7 +15,7 @@ Global header (always visible):
 
 Tabs (`data-tab`, one panel visible): Study Deck `deck` (default) · Flashcards `flashcards` · Quiz `quiz` · Sentence Builder `builder` · Tracing `trace` · Learned & Review `learned` (count badge) · AI Drills & Writing Lab `lab`
 
-Deck card actions: `1.0x`, `0.65x`, Trace (jumps to Tracing on that entry, char 0), Note & Example (toggle), Mark Learned / Unmark.
+Deck card actions: `1.0x`, `0.65x`, Trace (opens the trace sheet on that entry, char 0), Note & Example (toggle), Mark Learned / Unmark.
 
 Deck filters: search (zh, pinyin, or en), category (All + the six sheet categories), status All / Unlearned Only / Learned Only. Badge: "N shown".
 
@@ -66,6 +66,8 @@ Builder pool is unlearned only. Opening the tab keeps the current unlearned sent
 
 Tracing characters are `Array.from(zh)` filtered to `U+4E00–U+9FFF`. Mounting a character clears strokes. Guide is a faint character plus a field-grid (tianzige). Strokes are pointer-drawn, Undo pops the last stroke, Clear wipes strokes only.
 
+With stroke data, the guide is the real stroke shapes, each accepted stroke is replaced by its finished shape, and a character with every stroke accepted is marked finished and takes no more input until Clear or Undo. Finished marks last for the session and are not persisted. Freehand ink is a variable-width brush. Without stroke data, drawing stays freehand and is never marked finished. Drawing waits while stroke data is loading.
+
 Speech: `zh-CN`, voice preference zh-CN then any `zh`. Rates: 1.0x and 0.65x on listen buttons; trace Listen 0.85; Check Order speaks the full sentence at 0.95; a tile that completes the sentence plays the chime, speaks that tile at 1.0, then the full sentence at 0.95 after 350ms. `speakFresh` and Stop Audio cancel in-flight speech so a chained callback does not continue. Sound OFF makes speak and chime no-ops.
 
 Gemini: `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key=…` with a tutor system instruction that includes the active-tab context. No key → local fallback from sheet fields (no network). Failed call → local tip, still no crash.
@@ -76,7 +78,7 @@ One self-contained page. No account, no server. Max content width 960px; deck is
 
 Pinyin OFF adds `hide-pinyin` on `body`, which hides every `.pinyin-text` and leaves Chinese and English visible. Default visible.
 
-Study Deck opens first. Switching tabs re-renders that mode. Trace from a deck card selects that entry and character 0.
+Study Deck opens first. Switching tabs re-renders that mode. Trace from Deck, Flashcards, Quiz, Builder or Learned opens the trace sheet (`#traceSheet`) over the current tab at character 0. It does not switch tabs, move the page, or reset that tab. The sheet borrows the Tracing tab card (one canvas, no duplicate ids) and returns it on close (Done, Esc, backdrop). The entry select is hidden in the sheet. English is hidden there for an unflipped flashcard and an unanswered quiz. Quiz EN → ZH has no Trace before the answer; Builder has none before solving.
 
 Learned cards are visually marked. Header subtitle is `{n} Sheet Entries • Audio & Spaced Review`. Learned tab count and builder "Unlearned left" track the same learned set.
 

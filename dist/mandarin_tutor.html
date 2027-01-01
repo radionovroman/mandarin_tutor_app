@@ -111,11 +111,22 @@
     .trace-chars { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 12px 0; }
     .trace-char-btn { min-width: 42px; height: 42px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 1.25rem; font-weight: 700; cursor: pointer; }
     .trace-char-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .trace-char-btn.done { border-color: var(--success); box-shadow: inset 0 -4px 0 var(--success); }
+    .trace-char-btn.done::after { content: " ✓"; font-size: 0.75rem; }
+    #traceCanvas.done { border-color: var(--success); cursor: default; }
     .trace-canvas-box { display: flex; justify-content: center; margin: 12px 0; }
     .trace-status { min-height: 20px; font-size: 0.78rem; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
     .trace-status.ok { color: #065f46; }
     .trace-status.err { color: #991b1b; }
     #traceCanvas { border: 2px solid #cbd5e1; border-radius: 14px; background: #fff; touch-action: none; cursor: crosshair; box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.05); }
+    .trace-wrap .trace-close { display: none; }
+    .trace-sheet { width: min(100%, 520px); max-width: 100%; max-height: 94vh; max-height: 94dvh; margin: auto; padding: 0; border: none; border-radius: 16px; background: var(--surface); color: var(--text); overflow-y: auto; overscroll-behavior: contain; }
+    .trace-sheet::backdrop { background: rgba(15, 23, 42, 0.55); }
+    .trace-sheet .card { border: none; box-shadow: none; }
+    .trace-sheet .trace-close { display: inline-flex; }
+    .trace-sheet #traceEntrySelect { display: none; }
+    @media (max-width: 600px) { .trace-sheet { width: 100%; margin: auto 0 0; border-radius: 16px 16px 0 0; } }
+    body.sheet-open { overflow: hidden; }
     .ai-drawer { margin-top: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
     .ai-drawer-toggle { width: 100%; padding: 12px 14px; border: none; background: #0f172a; color: #fff; font-size: 0.85rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: space-between; text-align: left; }
     .ai-drawer-body { padding: 12px 14px; border-top: 1px solid var(--border); background: var(--surface-alt); }
@@ -233,6 +244,7 @@
           <button type="button" class="btn btn-info" id="fcFlipBtn">Flip</button>
           <button type="button" class="btn btn-success" id="fcLearnNextBtn">Mark Learned &amp; Next</button>
           <button type="button" class="btn" id="fcSkipBtn">Skip / New</button>
+          <button type="button" class="btn" id="fcTraceBtn">Trace</button>
         </div>
       </div>
     </section>
@@ -255,6 +267,7 @@
           <div style="margin-top:8px;">
             <button type="button" class="btn btn-sm btn-info" id="quizAudioBtn">Listen 1.0x</button>
             <button type="button" class="btn btn-sm" id="quizSlowBtn">0.65x</button>
+            <button type="button" class="btn btn-sm" id="quizTraceBtn">Trace</button>
           </div>
         </div>
         <div id="quizOptions" class="quiz-options"></div>
@@ -305,6 +318,7 @@
                 <div>
                   <button type="button" class="btn btn-sm" id="builderPlayFullBtn">Listen 1.0x</button>
                   <button type="button" class="btn btn-sm" id="builderSlowFullBtn">0.65x</button>
+                  <button type="button" class="btn btn-sm" id="builderTraceBtn">Trace</button>
                 </div>
               </div>
               <div id="builderRevealZh" class="zh-text" style="margin-top:4px;"></div>
@@ -342,7 +356,10 @@
       <div class="card trace-wrap">
         <div class="section-title">
           <span>Character Tracing</span>
-          <span class="badge badge-primary" id="traceProgress">1 / 1</span>
+          <span style="display:flex;gap:8px;align-items:center;">
+            <span class="badge badge-primary" id="traceProgress">1 / 1</span>
+            <button type="button" class="btn btn-sm btn-primary trace-close" id="traceCloseBtn">Done</button>
+          </span>
         </div>
         <select id="traceEntrySelect" class="select" aria-label="Select entry to trace"></select>
         <div id="traceMeta" style="margin-top:8px;">
@@ -424,6 +441,8 @@
       </div>
     </aside>
   </div>
+
+  <dialog id="traceSheet" class="trace-sheet" aria-label="Trace characters"></dialog>
 
   <div id="toast" class="toast hidden"></div>
 
@@ -690,6 +709,23 @@
   let referenceCache = new Map(); // char -> Array<Array<{x,y}>>
   let loadingChar = "";
   let statusCallback = null;
+  let completeCallback = null;
+  let lastTime = 0;
+
+  // Stroke data for the active character: { medians, paths } or null
+  function reference() {
+    return referenceCache.get(activeChar) || null;
+  }
+
+  function isComplete() {
+    const ref = reference();
+    return !!ref && !isDrawing && strokes.length === ref.medians.length;
+  }
+
+  function notifyComplete() {
+    if (typeof completeCallback === "function") completeCallback(isComplete());
+    if (canvas) canvas.classList.toggle("done", isComplete());
+  }
 
   function notifyStatus(text, tone) {
     if (typeof statusCallback === "function") {
@@ -790,7 +826,9 @@
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
         const norm = data && Array.isArray(data.medians) ? normalizeMedians(data.medians) : null;
-        referenceCache.set(char, norm);
+        referenceCache.set(char, norm && Array.isArray(data.strokes)
+          ? { medians: norm, paths: data.strokes.map(d => new Path2D(d)) }
+          : null);
         if (loadingChar === char) {
           loadingChar = "";
           redraw();
@@ -805,8 +843,9 @@
   }
 
   function getRefStrokes(size) {
-    const norm = referenceCache.get(activeChar);
-    if (!Array.isArray(norm) || !norm.length) return null;
+    const ref = reference();
+    if (!ref) return null;
+    const norm = ref.medians;
     return norm.map(pts => pts.map(p => ({ x: p.x * size, y: p.y * size })));
   }
 
@@ -905,10 +944,62 @@
     }
 
     if (idx + 1 === refStrokes.length) {
-      notifyStatus("Passed! All " + refStrokes.length + " strokes in order.", "ok");
+      notifyStatus("Finished ✓ All " + refStrokes.length + " strokes in order.", "ok");
     } else {
       notifyStatus("Stroke " + (idx + 1) + "/" + refStrokes.length + " OK.", "ok");
     }
+  }
+
+  // Fill one real stroke outline (data space is 1024 units, y pointing up)
+  function fillGlyphStroke(target, path, size, color) {
+    const k = (0.84 * size) / 1024;
+    target.save();
+    target.translate(0.08 * size, 0.08 * size + 900 * k);
+    target.scale(k, -k);
+    target.fillStyle = color;
+    target.fill(path);
+    target.restore();
+  }
+
+  // Slow or firm is thick, fast or light is thin
+  function addPoint(stroke, e, size) {
+    const p = getPoint(e);
+    const prev = stroke[stroke.length - 1];
+    const max = size * 0.062;
+    if (!prev) {
+      p.w = max * 0.55;
+    } else {
+      const d = dist(prev, p);
+      if (d < 0.8) return;
+      const speed = d / Math.max(1, e.timeStamp - lastTime); // px per ms
+      const force = e.pointerType === "pen" && e.pressure > 0
+        ? 0.3 + e.pressure
+        : Math.max(0.4, 1.1 - speed * 0.45);
+      p.w = prev.w * 0.65 + max * Math.min(1.15, force) * 0.35;
+    }
+    lastTime = e.timeStamp;
+    stroke.push(p);
+  }
+
+  // Slanted oval nib stamped along the path
+  function drawBrush(stroke) {
+    ctx.save();
+    ctx.fillStyle = "#111827";
+    ctx.beginPath();
+    stroke.forEach((p, i) => {
+      const a = stroke[i - 1] || p;
+      const steps = Math.max(1, Math.ceil(dist(a, p)));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const x = a.x + (p.x - a.x) * t;
+        const y = a.y + (p.y - a.y) * t;
+        const r = (a.w + (p.w - a.w) * t) / 2;
+        ctx.moveTo(x + r * Math.SQRT1_2, y - r * Math.SQRT1_2);
+        ctx.ellipse(x, y, r, r * 0.65, -Math.PI / 4, 0, Math.PI * 2);
+      }
+    });
+    ctx.fill();
+    ctx.restore();
   }
 
   function sliceSegmentByPhase(pts, startPhase, endPhase) {
@@ -950,11 +1041,7 @@
     // Clip motion-blurred trail strictly inside the character glyph silhouette
     maskCtx.save();
     maskCtx.clearRect(0, 0, size, size);
-    maskCtx.fillStyle = "#000000";
-    maskCtx.font = `700 ${Math.round(size * 0.72)}px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
-    maskCtx.textAlign = "center";
-    maskCtx.textBaseline = "middle";
-    maskCtx.fillText(activeChar, size / 2, size / 2 + size * 0.03);
+    fillGlyphStroke(maskCtx, reference().paths[errorHintStrokeIndex], size, "#000000");
 
     maskCtx.globalCompositeOperation = "source-in";
     maskCtx.filter = "blur(7px)";
@@ -994,15 +1081,21 @@
     ctx.stroke();
     ctx.restore();
 
-    // Faint character guide
+    // Faint guide: the real stroke shapes, or a font glyph when there is no stroke data
+    const ref = reference();
     if (showGuide && activeChar) {
-      ctx.save();
-      ctx.fillStyle = "rgba(148, 163, 184, 0.30)";
-      ctx.font = `700 ${Math.round(size * 0.72)}px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(activeChar, size / 2, size / 2 + size * 0.03);
-      ctx.restore();
+      const faint = "rgba(148, 163, 184, 0.30)";
+      if (ref) {
+        ref.paths.forEach(path => fillGlyphStroke(ctx, path, size, faint));
+      } else {
+        ctx.save();
+        ctx.fillStyle = faint;
+        ctx.font = `700 ${Math.round(size * 0.72)}px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(activeChar, size / 2, size / 2 + size * 0.03);
+        ctx.restore();
+      }
     }
 
     // Motion-blurred hint clipped inside glyph ONLY for the failed stroke while idle
@@ -1010,22 +1103,15 @@
       drawMotionBlurErrorHint(size);
     }
 
-    // Valid user strokes
-    ctx.save();
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = Math.max(8, Math.round(size * 0.032));
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    strokes.forEach((stroke) => {
-      if (!stroke.length) return;
-      ctx.beginPath();
-      ctx.moveTo(stroke[0].x, stroke[0].y);
-      for (let i = 1; i < stroke.length; i++) {
-        ctx.lineTo(stroke[i].x, stroke[i].y);
+    // Accepted strokes become finished shapes; the one being drawn stays as brush ink
+    const done = isComplete();
+    strokes.forEach((stroke, i) => {
+      if (ref && stroke !== currentStroke) {
+        fillGlyphStroke(ctx, ref.paths[i], size, done ? "#047857" : "#111827");
+      } else {
+        drawBrush(stroke);
       }
-      ctx.stroke();
     });
-    ctx.restore();
 
     // Animated Hint Order demo (only when user clicks Hint Order)
     if (animState && animState.strokes && animState.strokes.length) {
@@ -1053,51 +1139,77 @@
     if (!canvas || canvas.dataset.traceBound === "1") return;
     canvas.dataset.traceBound = "1";
 
+    let pointerId = null;
+
     canvas.addEventListener("pointerdown", (e) => {
       e.preventDefault();
+      if (isDrawing || !activeChar || isComplete()) return; // finished characters are locked
+      if (!referenceCache.has(activeChar)) {
+        notifyStatus("Loading strokes, try again in a moment.", "muted");
+        return;
+      }
       stopAnimation();
       stopBlurMotion();
       canvas.setPointerCapture(e.pointerId);
+      pointerId = e.pointerId;
       isDrawing = true;
-      currentStroke = [getPoint(e)];
+      currentStroke = [];
+      addPoint(currentStroke, e, parseFloat(canvas.style.width) || 320);
       strokes.push(currentStroke);
       strokeChecks.push("ok");
       redraw();
     });
 
     canvas.addEventListener("pointermove", (e) => {
-      if (!isDrawing || !currentStroke) return;
+      if (!isDrawing || e.pointerId !== pointerId) return;
       e.preventDefault();
-      currentStroke.push(getPoint(e));
+      const size = parseFloat(canvas.style.width) || 320;
+      const moves = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+      (moves.length ? moves : [e]).forEach(m => addPoint(currentStroke, m, size));
       redraw();
     });
 
-    const endStroke = () => {
-      if (!isDrawing) return;
+    const endStroke = (e) => {
+      if (!isDrawing || e.pointerId !== pointerId) return;
       isDrawing = false;
       currentStroke = null;
-      evaluateCurrentStroke();
+      if (e.type === "pointercancel") {
+        strokes.pop();
+        strokeChecks.pop();
+      } else {
+        evaluateCurrentStroke();
+      }
       redraw();
+      notifyComplete();
     };
     canvas.addEventListener("pointerup", endStroke);
     canvas.addEventListener("pointercancel", endStroke);
-    canvas.addEventListener("pointerleave", endStroke);
   }
 
-  function mount(char) {
+  function mount(char, finished) {
     stopAnimation();
     stopBlurMotion();
     activeChar = char || "";
     strokes = [];
     strokeChecks = [];
+    currentStroke = null;
+    isDrawing = false;
     errorHintStrokeIndex = null;
     blurPhase = 0;
     setupCanvas();
     bindEvents();
+    canvas.classList.remove("done");
     redraw();
-    if (activeChar) {
-      ensureReference(activeChar);
-    }
+    if (!activeChar) return;
+    ensureReference(activeChar).then(() => {
+      const ref = reference();
+      if (activeChar !== char || !finished || !ref || strokes.length) return;
+      strokes = ref.medians.map(() => []);
+      strokeChecks = ref.medians.map(() => "ok");
+      redraw();
+      canvas.classList.add("done");
+      notifyStatus("Finished ✓ Tap Clear to practise it again.", "ok");
+    });
   }
 
   function clear() {
@@ -1109,6 +1221,7 @@
     blurPhase = 0;
     redraw();
     notifyStatus("Cleared.", "muted");
+    notifyComplete();
   }
 
   function undo() {
@@ -1120,6 +1233,7 @@
     blurPhase = 0;
     redraw();
     notifyStatus("Undid last stroke.", "muted");
+    notifyComplete();
   }
 
   function setGuide(on) {
@@ -1195,6 +1309,10 @@
     statusCallback = fn;
   }
 
+  function setCompleteCallback(fn) {
+    completeCallback = fn;
+  }
+
   function isPassed() {
     const size = canvas ? (parseFloat(canvas.style.width) || 320) : 320;
     const refStrokes = getRefStrokes(size);
@@ -1202,9 +1320,8 @@
     return errorHintStrokeIndex === null && strokes.length === refStrokes.length && strokeChecks.every(c => c === "ok");
   }
 
-  return { mount, clear, undo, setGuide, isGuideOn, playHint, setStatusCallback, isPassed };
-})();
-</script>
+  return { mount, clear, undo, setGuide, isGuideOn, playHint, setStatusCallback, setCompleteCallback, isPassed };
+})();</script>
   <script>(function () {
   "use strict";
 
@@ -1233,7 +1350,8 @@
     builderSolved: false,
     aiOpen: false,
     traceEntryId: ENTRIES[0] ? ENTRIES[0].id : null,
-    traceCharIndex: 0
+    traceCharIndex: 0,
+    traceDone: new Set() // "entryId:charIndex", this session only
   };
 
   // Load previously imported custom rows from localStorage
@@ -1399,9 +1517,7 @@
     if (action === "play") speakFresh(entry.zh, 1.0, state.soundOn);
     if (action === "slow") speakFresh(entry.zh, 0.65, state.soundOn);
     if (action === "trace") {
-      state.traceEntryId = id;
-      state.traceCharIndex = 0;
-      switchTab("trace");
+      openTraceSheet(id);
     }
     if (action === "note") {
       const extra = document.getElementById("deck-extra-" + id);
@@ -1432,6 +1548,7 @@
     const box = document.getElementById("flashcardBox");
     if (!state.fcPool.length) {
       prog.textContent = "0 / 0";
+      document.getElementById("fcTraceBtn").classList.add("hidden");
       document.getElementById("fcCategory").textContent = "Done";
       document.getElementById("fcZh").textContent = "All caught up!";
       document.getElementById("fcPinyin").textContent = "";
@@ -1440,6 +1557,7 @@
       return;
     }
     const entry = state.fcPool[state.fcIndex];
+    document.getElementById("fcTraceBtn").classList.remove("hidden");
     prog.textContent = (state.fcIndex + 1) + " / " + state.fcPool.length;
     document.getElementById("fcCategory").textContent = entry.category;
     document.getElementById("fcZh").textContent = entry.zh;
@@ -1545,6 +1663,7 @@
     }).join("");
 
     document.getElementById("quizReveal").classList.add("hidden");
+    document.getElementById("quizTraceBtn").classList.toggle("hidden", dir === "en2zh" && !state.quizAnswered);
     updateAiContextLabel();
   }
 
@@ -1553,6 +1672,7 @@
     const btn = e.target.closest("[data-opt-id]");
     if (!btn || state.quizAnswered) return;
     state.quizAnswered = true;
+    document.getElementById("quizTraceBtn").classList.remove("hidden");
     const picked = btn.getAttribute("data-opt-id");
     const target = state.quizCurrent;
     const ok = picked === target.id;
@@ -1777,6 +1897,12 @@
     el.className = "trace-status" + (tone === "ok" || tone === "err" ? " " + tone : "");
   }
 
+  function markTraceButtons() {
+    document.querySelectorAll("[data-trace-idx]").forEach(b => {
+      b.classList.toggle("done", state.traceDone.has(state.traceEntryId + ":" + b.getAttribute("data-trace-idx")));
+    });
+  }
+
   function renderTrace() {
     if (!window.TraceEngine) return;
     populateTraceSelect();
@@ -1804,7 +1930,14 @@
 
     window.TraceEngine.setStatusCallback(setTraceStatus);
     setTraceStatus("", "muted");
-    window.TraceEngine.mount(activeChar);
+    const doneKey = entry.id + ":" + state.traceCharIndex;
+    window.TraceEngine.setCompleteCallback(done => {
+      if (done) state.traceDone.add(doneKey);
+      else state.traceDone.delete(doneKey);
+      markTraceButtons();
+    });
+    markTraceButtons();
+    window.TraceEngine.mount(activeChar, state.traceDone.has(doneKey));
     updateAiContextLabel();
   }
 
@@ -1854,7 +1987,10 @@
     gBtn.classList.toggle("off", false);
     const played = await window.TraceEngine.playHint();
     if (!played) {
-      toast("Stroke data unavailable offline for this character");
+      const msg = "Stroke data unavailable offline for this character";
+      // A toast would be hidden behind the open sheet
+      if (traceSheet.open) setTraceStatus(msg, "err");
+      else toast(msg);
     }
   });
   document.getElementById("traceUndoBtn").addEventListener("click", () => {
@@ -1862,6 +1998,47 @@
   });
   document.getElementById("traceClearBtn").addEventListener("click", () => {
     if (window.TraceEngine) window.TraceEngine.clear();
+  });
+
+  // Trace sheet: borrows the Tracing tab's card, so the current tab is never left
+  const traceSheet = document.getElementById("traceSheet");
+  const traceCard = document.querySelector("#panel-trace .trace-wrap");
+  let pressedBackdrop = false;
+
+  function openTraceSheet(id, hideEn) {
+    if (!entryById.has(id) || traceSheet.open) return;
+    state.traceEntryId = id;
+    state.traceCharIndex = 0;
+    traceSheet.appendChild(traceCard);
+    document.getElementById("traceEn").classList.toggle("hidden", !!hideEn);
+    document.body.classList.add("sheet-open");
+    traceSheet.showModal(); // must be visible before the canvas is measured
+    renderTrace();
+  }
+
+  traceSheet.addEventListener("close", () => {
+    window.TraceEngine.mount(""); // stops hint animations
+    document.getElementById("traceEn").classList.remove("hidden");
+    document.getElementById("panel-trace").appendChild(traceCard);
+    document.body.classList.remove("sheet-open");
+    stopAllAudio();
+    updateAiContextLabel();
+  });
+  traceSheet.addEventListener("pointerdown", e => { pressedBackdrop = e.target === traceSheet; });
+  traceSheet.addEventListener("click", e => {
+    if (pressedBackdrop && e.target === traceSheet) traceSheet.close();
+  });
+  document.getElementById("traceCloseBtn").addEventListener("click", () => traceSheet.close());
+
+  document.getElementById("fcTraceBtn").addEventListener("click", () => {
+    const entry = state.fcPool[state.fcIndex];
+    if (entry) openTraceSheet(entry.id, !state.fcFlipped);
+  });
+  document.getElementById("quizTraceBtn").addEventListener("click", () => {
+    if (state.quizCurrent) openTraceSheet(state.quizCurrent.id, !state.quizAnswered);
+  });
+  document.getElementById("builderTraceBtn").addEventListener("click", () => {
+    if (state.builderCurrent && state.builderSolved) openTraceSheet(state.builderCurrent.id);
   });
 
   // Learned & Review
@@ -1880,13 +2057,18 @@
             <div class="pinyin-text">${esc(e.pinyin)}</div>
             <div class="en-text">${esc(e.en)}</div>
           </div>
-          <button type="button" class="btn btn-sm btn-warning" data-unmark-id="${e.id}">Unmark (Re-offer)</button>
+          <div class="entry-actions">
+            <button type="button" class="btn btn-sm" data-trace-id="${e.id}">Trace</button>
+            <button type="button" class="btn btn-sm btn-warning" data-unmark-id="${e.id}">Unmark (Re-offer)</button>
+          </div>
         </div>
       </div>
     `).join("");
   }
 
   document.getElementById("learnedList").addEventListener("click", (e) => {
+    const trace = e.target.closest("[data-trace-id]");
+    if (trace) openTraceSheet(trace.getAttribute("data-trace-id"));
     const btn = e.target.closest("[data-unmark-id]");
     if (!btn) return;
     setLearned(btn.getAttribute("data-unmark-id"), false);
@@ -2147,7 +2329,6 @@
   updateGlobalCounters();
   renderDeck();
   appendMessage("ai", "Welcome! Ask me about the active word, pinyin, or grammar. Without an API key, I'll use instant built-in notes from your sheet.");
-})();
-</script>
+})();</script>
 </body>
 </html>

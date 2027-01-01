@@ -129,11 +129,22 @@ def main():
     .trace-chars {{ display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 12px 0; }}
     .trace-char-btn {{ min-width: 42px; height: 42px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 1.25rem; font-weight: 700; cursor: pointer; }}
     .trace-char-btn.active {{ background: var(--primary); border-color: var(--primary); color: #fff; }}
+    .trace-char-btn.done {{ border-color: var(--success); box-shadow: inset 0 -4px 0 var(--success); }}
+    .trace-char-btn.done::after {{ content: " ✓"; font-size: 0.75rem; }}
+    #traceCanvas.done {{ border-color: var(--success); cursor: default; }}
     .trace-canvas-box {{ display: flex; justify-content: center; margin: 12px 0; }}
     .trace-status {{ min-height: 20px; font-size: 0.78rem; font-weight: 600; color: var(--muted); margin-bottom: 6px; }}
     .trace-status.ok {{ color: #065f46; }}
     .trace-status.err {{ color: #991b1b; }}
     #traceCanvas {{ border: 2px solid #cbd5e1; border-radius: 14px; background: #fff; touch-action: none; cursor: crosshair; box-shadow: inset 0 1px 4px rgba(15, 23, 42, 0.05); }}
+    .trace-wrap .trace-close {{ display: none; }}
+    .trace-sheet {{ width: min(100%, 520px); max-width: 100%; max-height: 94vh; max-height: 94dvh; margin: auto; padding: 0; border: none; border-radius: 16px; background: var(--surface); color: var(--text); overflow-y: auto; overscroll-behavior: contain; }}
+    .trace-sheet::backdrop {{ background: rgba(15, 23, 42, 0.55); }}
+    .trace-sheet .card {{ border: none; box-shadow: none; }}
+    .trace-sheet .trace-close {{ display: inline-flex; }}
+    .trace-sheet #traceEntrySelect {{ display: none; }}
+    @media (max-width: 600px) {{ .trace-sheet {{ width: 100%; margin: auto 0 0; border-radius: 16px 16px 0 0; }} }}
+    body.sheet-open {{ overflow: hidden; }}
     .ai-drawer {{ margin-top: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }}
     .ai-drawer-toggle {{ width: 100%; padding: 12px 14px; border: none; background: #0f172a; color: #fff; font-size: 0.85rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: space-between; text-align: left; }}
     .ai-drawer-body {{ padding: 12px 14px; border-top: 1px solid var(--border); background: var(--surface-alt); }}
@@ -251,6 +262,7 @@ def main():
           <button type="button" class="btn btn-info" id="fcFlipBtn">Flip</button>
           <button type="button" class="btn btn-success" id="fcLearnNextBtn">Mark Learned &amp; Next</button>
           <button type="button" class="btn" id="fcSkipBtn">Skip / New</button>
+          <button type="button" class="btn" id="fcTraceBtn">Trace</button>
         </div>
       </div>
     </section>
@@ -273,6 +285,7 @@ def main():
           <div style="margin-top:8px;">
             <button type="button" class="btn btn-sm btn-info" id="quizAudioBtn">Listen 1.0x</button>
             <button type="button" class="btn btn-sm" id="quizSlowBtn">0.65x</button>
+            <button type="button" class="btn btn-sm" id="quizTraceBtn">Trace</button>
           </div>
         </div>
         <div id="quizOptions" class="quiz-options"></div>
@@ -323,6 +336,7 @@ def main():
                 <div>
                   <button type="button" class="btn btn-sm" id="builderPlayFullBtn">Listen 1.0x</button>
                   <button type="button" class="btn btn-sm" id="builderSlowFullBtn">0.65x</button>
+                  <button type="button" class="btn btn-sm" id="builderTraceBtn">Trace</button>
                 </div>
               </div>
               <div id="builderRevealZh" class="zh-text" style="margin-top:4px;"></div>
@@ -360,7 +374,10 @@ def main():
       <div class="card trace-wrap">
         <div class="section-title">
           <span>Character Tracing</span>
-          <span class="badge badge-primary" id="traceProgress">1 / 1</span>
+          <span style="display:flex;gap:8px;align-items:center;">
+            <span class="badge badge-primary" id="traceProgress">1 / 1</span>
+            <button type="button" class="btn btn-sm btn-primary trace-close" id="traceCloseBtn">Done</button>
+          </span>
         </div>
         <select id="traceEntrySelect" class="select" aria-label="Select entry to trace"></select>
         <div id="traceMeta" style="margin-top:8px;">
@@ -443,6 +460,8 @@ def main():
     </aside>
   </div>
 
+  <dialog id="traceSheet" class="trace-sheet" aria-label="Trace characters"></dialog>
+
   <div id="toast" class="toast hidden"></div>
 
   <div id="importModal" class="hidden" style="position:fixed;inset:0;z-index:999;background:rgba(15,23,42,0.55);display:flex;align-items:center;justify-content:center;padding:12px;">
@@ -489,6 +508,7 @@ def main():
         "aiDrawerToggle",
         "builderActiveView",
         "traceCanvas",
+        "traceSheet",
     ]
     for req_id in required_ids:
         assert f'id="{req_id}"' in html, f"Build invariant failed: missing #{req_id}"

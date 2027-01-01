@@ -23,6 +23,23 @@ window.TraceEngine = (function () {
   let referenceCache = new Map(); // char -> Array<Array<{x,y}>>
   let loadingChar = "";
   let statusCallback = null;
+  let completeCallback = null;
+  let lastTime = 0;
+
+  // Stroke data for the active character: { medians, paths } or null
+  function reference() {
+    return referenceCache.get(activeChar) || null;
+  }
+
+  function isComplete() {
+    const ref = reference();
+    return !!ref && !isDrawing && strokes.length === ref.medians.length;
+  }
+
+  function notifyComplete() {
+    if (typeof completeCallback === "function") completeCallback(isComplete());
+    if (canvas) canvas.classList.toggle("done", isComplete());
+  }
 
   function notifyStatus(text, tone) {
     if (typeof statusCallback === "function") {
@@ -123,7 +140,9 @@ window.TraceEngine = (function () {
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
         const norm = data && Array.isArray(data.medians) ? normalizeMedians(data.medians) : null;
-        referenceCache.set(char, norm);
+        referenceCache.set(char, norm && Array.isArray(data.strokes)
+          ? { medians: norm, paths: data.strokes.map(d => new Path2D(d)) }
+          : null);
         if (loadingChar === char) {
           loadingChar = "";
           redraw();
@@ -138,8 +157,9 @@ window.TraceEngine = (function () {
   }
 
   function getRefStrokes(size) {
-    const norm = referenceCache.get(activeChar);
-    if (!Array.isArray(norm) || !norm.length) return null;
+    const ref = reference();
+    if (!ref) return null;
+    const norm = ref.medians;
     return norm.map(pts => pts.map(p => ({ x: p.x * size, y: p.y * size })));
   }
 
@@ -238,10 +258,62 @@ window.TraceEngine = (function () {
     }
 
     if (idx + 1 === refStrokes.length) {
-      notifyStatus("Passed! All " + refStrokes.length + " strokes in order.", "ok");
+      notifyStatus("Finished ✓ All " + refStrokes.length + " strokes in order.", "ok");
     } else {
       notifyStatus("Stroke " + (idx + 1) + "/" + refStrokes.length + " OK.", "ok");
     }
+  }
+
+  // Fill one real stroke outline (data space is 1024 units, y pointing up)
+  function fillGlyphStroke(target, path, size, color) {
+    const k = (0.84 * size) / 1024;
+    target.save();
+    target.translate(0.08 * size, 0.08 * size + 900 * k);
+    target.scale(k, -k);
+    target.fillStyle = color;
+    target.fill(path);
+    target.restore();
+  }
+
+  // Slow or firm is thick, fast or light is thin
+  function addPoint(stroke, e, size) {
+    const p = getPoint(e);
+    const prev = stroke[stroke.length - 1];
+    const max = size * 0.062;
+    if (!prev) {
+      p.w = max * 0.55;
+    } else {
+      const d = dist(prev, p);
+      if (d < 0.8) return;
+      const speed = d / Math.max(1, e.timeStamp - lastTime); // px per ms
+      const force = e.pointerType === "pen" && e.pressure > 0
+        ? 0.3 + e.pressure
+        : Math.max(0.4, 1.1 - speed * 0.45);
+      p.w = prev.w * 0.65 + max * Math.min(1.15, force) * 0.35;
+    }
+    lastTime = e.timeStamp;
+    stroke.push(p);
+  }
+
+  // Slanted oval nib stamped along the path
+  function drawBrush(stroke) {
+    ctx.save();
+    ctx.fillStyle = "#111827";
+    ctx.beginPath();
+    stroke.forEach((p, i) => {
+      const a = stroke[i - 1] || p;
+      const steps = Math.max(1, Math.ceil(dist(a, p)));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const x = a.x + (p.x - a.x) * t;
+        const y = a.y + (p.y - a.y) * t;
+        const r = (a.w + (p.w - a.w) * t) / 2;
+        ctx.moveTo(x + r * Math.SQRT1_2, y - r * Math.SQRT1_2);
+        ctx.ellipse(x, y, r, r * 0.65, -Math.PI / 4, 0, Math.PI * 2);
+      }
+    });
+    ctx.fill();
+    ctx.restore();
   }
 
   function sliceSegmentByPhase(pts, startPhase, endPhase) {
@@ -283,11 +355,7 @@ window.TraceEngine = (function () {
     // Clip motion-blurred trail strictly inside the character glyph silhouette
     maskCtx.save();
     maskCtx.clearRect(0, 0, size, size);
-    maskCtx.fillStyle = "#000000";
-    maskCtx.font = `700 ${Math.round(size * 0.72)}px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
-    maskCtx.textAlign = "center";
-    maskCtx.textBaseline = "middle";
-    maskCtx.fillText(activeChar, size / 2, size / 2 + size * 0.03);
+    fillGlyphStroke(maskCtx, reference().paths[errorHintStrokeIndex], size, "#000000");
 
     maskCtx.globalCompositeOperation = "source-in";
     maskCtx.filter = "blur(7px)";
@@ -327,15 +395,21 @@ window.TraceEngine = (function () {
     ctx.stroke();
     ctx.restore();
 
-    // Faint character guide
+    // Faint guide: the real stroke shapes, or a font glyph when there is no stroke data
+    const ref = reference();
     if (showGuide && activeChar) {
-      ctx.save();
-      ctx.fillStyle = "rgba(148, 163, 184, 0.30)";
-      ctx.font = `700 ${Math.round(size * 0.72)}px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(activeChar, size / 2, size / 2 + size * 0.03);
-      ctx.restore();
+      const faint = "rgba(148, 163, 184, 0.30)";
+      if (ref) {
+        ref.paths.forEach(path => fillGlyphStroke(ctx, path, size, faint));
+      } else {
+        ctx.save();
+        ctx.fillStyle = faint;
+        ctx.font = `700 ${Math.round(size * 0.72)}px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(activeChar, size / 2, size / 2 + size * 0.03);
+        ctx.restore();
+      }
     }
 
     // Motion-blurred hint clipped inside glyph ONLY for the failed stroke while idle
@@ -343,22 +417,15 @@ window.TraceEngine = (function () {
       drawMotionBlurErrorHint(size);
     }
 
-    // Valid user strokes
-    ctx.save();
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = Math.max(8, Math.round(size * 0.032));
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    strokes.forEach((stroke) => {
-      if (!stroke.length) return;
-      ctx.beginPath();
-      ctx.moveTo(stroke[0].x, stroke[0].y);
-      for (let i = 1; i < stroke.length; i++) {
-        ctx.lineTo(stroke[i].x, stroke[i].y);
+    // Accepted strokes become finished shapes; the one being drawn stays as brush ink
+    const done = isComplete();
+    strokes.forEach((stroke, i) => {
+      if (ref && stroke !== currentStroke) {
+        fillGlyphStroke(ctx, ref.paths[i], size, done ? "#047857" : "#111827");
+      } else {
+        drawBrush(stroke);
       }
-      ctx.stroke();
     });
-    ctx.restore();
 
     // Animated Hint Order demo (only when user clicks Hint Order)
     if (animState && animState.strokes && animState.strokes.length) {
@@ -386,51 +453,77 @@ window.TraceEngine = (function () {
     if (!canvas || canvas.dataset.traceBound === "1") return;
     canvas.dataset.traceBound = "1";
 
+    let pointerId = null;
+
     canvas.addEventListener("pointerdown", (e) => {
       e.preventDefault();
+      if (isDrawing || !activeChar || isComplete()) return; // finished characters are locked
+      if (!referenceCache.has(activeChar)) {
+        notifyStatus("Loading strokes, try again in a moment.", "muted");
+        return;
+      }
       stopAnimation();
       stopBlurMotion();
       canvas.setPointerCapture(e.pointerId);
+      pointerId = e.pointerId;
       isDrawing = true;
-      currentStroke = [getPoint(e)];
+      currentStroke = [];
+      addPoint(currentStroke, e, parseFloat(canvas.style.width) || 320);
       strokes.push(currentStroke);
       strokeChecks.push("ok");
       redraw();
     });
 
     canvas.addEventListener("pointermove", (e) => {
-      if (!isDrawing || !currentStroke) return;
+      if (!isDrawing || e.pointerId !== pointerId) return;
       e.preventDefault();
-      currentStroke.push(getPoint(e));
+      const size = parseFloat(canvas.style.width) || 320;
+      const moves = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+      (moves.length ? moves : [e]).forEach(m => addPoint(currentStroke, m, size));
       redraw();
     });
 
-    const endStroke = () => {
-      if (!isDrawing) return;
+    const endStroke = (e) => {
+      if (!isDrawing || e.pointerId !== pointerId) return;
       isDrawing = false;
       currentStroke = null;
-      evaluateCurrentStroke();
+      if (e.type === "pointercancel") {
+        strokes.pop();
+        strokeChecks.pop();
+      } else {
+        evaluateCurrentStroke();
+      }
       redraw();
+      notifyComplete();
     };
     canvas.addEventListener("pointerup", endStroke);
     canvas.addEventListener("pointercancel", endStroke);
-    canvas.addEventListener("pointerleave", endStroke);
   }
 
-  function mount(char) {
+  function mount(char, finished) {
     stopAnimation();
     stopBlurMotion();
     activeChar = char || "";
     strokes = [];
     strokeChecks = [];
+    currentStroke = null;
+    isDrawing = false;
     errorHintStrokeIndex = null;
     blurPhase = 0;
     setupCanvas();
     bindEvents();
+    canvas.classList.remove("done");
     redraw();
-    if (activeChar) {
-      ensureReference(activeChar);
-    }
+    if (!activeChar) return;
+    ensureReference(activeChar).then(() => {
+      const ref = reference();
+      if (activeChar !== char || !finished || !ref || strokes.length) return;
+      strokes = ref.medians.map(() => []);
+      strokeChecks = ref.medians.map(() => "ok");
+      redraw();
+      canvas.classList.add("done");
+      notifyStatus("Finished ✓ Tap Clear to practise it again.", "ok");
+    });
   }
 
   function clear() {
@@ -442,6 +535,7 @@ window.TraceEngine = (function () {
     blurPhase = 0;
     redraw();
     notifyStatus("Cleared.", "muted");
+    notifyComplete();
   }
 
   function undo() {
@@ -453,6 +547,7 @@ window.TraceEngine = (function () {
     blurPhase = 0;
     redraw();
     notifyStatus("Undid last stroke.", "muted");
+    notifyComplete();
   }
 
   function setGuide(on) {
@@ -528,6 +623,10 @@ window.TraceEngine = (function () {
     statusCallback = fn;
   }
 
+  function setCompleteCallback(fn) {
+    completeCallback = fn;
+  }
+
   function isPassed() {
     const size = canvas ? (parseFloat(canvas.style.width) || 320) : 320;
     const refStrokes = getRefStrokes(size);
@@ -535,5 +634,5 @@ window.TraceEngine = (function () {
     return errorHintStrokeIndex === null && strokes.length === refStrokes.length && strokeChecks.every(c => c === "ok");
   }
 
-  return { mount, clear, undo, setGuide, isGuideOn, playHint, setStatusCallback, isPassed };
+  return { mount, clear, undo, setGuide, isGuideOn, playHint, setStatusCallback, setCompleteCallback, isPassed };
 })();

@@ -26,7 +26,8 @@
     builderSolved: false,
     aiOpen: false,
     traceEntryId: ENTRIES[0] ? ENTRIES[0].id : null,
-    traceCharIndex: 0
+    traceCharIndex: 0,
+    traceDone: new Set() // "entryId:charIndex", this session only
   };
 
   // Load previously imported custom rows from localStorage
@@ -192,9 +193,7 @@
     if (action === "play") speakFresh(entry.zh, 1.0, state.soundOn);
     if (action === "slow") speakFresh(entry.zh, 0.65, state.soundOn);
     if (action === "trace") {
-      state.traceEntryId = id;
-      state.traceCharIndex = 0;
-      switchTab("trace");
+      openTraceSheet(id);
     }
     if (action === "note") {
       const extra = document.getElementById("deck-extra-" + id);
@@ -225,6 +224,7 @@
     const box = document.getElementById("flashcardBox");
     if (!state.fcPool.length) {
       prog.textContent = "0 / 0";
+      document.getElementById("fcTraceBtn").classList.add("hidden");
       document.getElementById("fcCategory").textContent = "Done";
       document.getElementById("fcZh").textContent = "All caught up!";
       document.getElementById("fcPinyin").textContent = "";
@@ -233,6 +233,7 @@
       return;
     }
     const entry = state.fcPool[state.fcIndex];
+    document.getElementById("fcTraceBtn").classList.remove("hidden");
     prog.textContent = (state.fcIndex + 1) + " / " + state.fcPool.length;
     document.getElementById("fcCategory").textContent = entry.category;
     document.getElementById("fcZh").textContent = entry.zh;
@@ -338,6 +339,7 @@
     }).join("");
 
     document.getElementById("quizReveal").classList.add("hidden");
+    document.getElementById("quizTraceBtn").classList.toggle("hidden", dir === "en2zh" && !state.quizAnswered);
     updateAiContextLabel();
   }
 
@@ -346,6 +348,7 @@
     const btn = e.target.closest("[data-opt-id]");
     if (!btn || state.quizAnswered) return;
     state.quizAnswered = true;
+    document.getElementById("quizTraceBtn").classList.remove("hidden");
     const picked = btn.getAttribute("data-opt-id");
     const target = state.quizCurrent;
     const ok = picked === target.id;
@@ -570,6 +573,12 @@
     el.className = "trace-status" + (tone === "ok" || tone === "err" ? " " + tone : "");
   }
 
+  function markTraceButtons() {
+    document.querySelectorAll("[data-trace-idx]").forEach(b => {
+      b.classList.toggle("done", state.traceDone.has(state.traceEntryId + ":" + b.getAttribute("data-trace-idx")));
+    });
+  }
+
   function renderTrace() {
     if (!window.TraceEngine) return;
     populateTraceSelect();
@@ -597,7 +606,14 @@
 
     window.TraceEngine.setStatusCallback(setTraceStatus);
     setTraceStatus("", "muted");
-    window.TraceEngine.mount(activeChar);
+    const doneKey = entry.id + ":" + state.traceCharIndex;
+    window.TraceEngine.setCompleteCallback(done => {
+      if (done) state.traceDone.add(doneKey);
+      else state.traceDone.delete(doneKey);
+      markTraceButtons();
+    });
+    markTraceButtons();
+    window.TraceEngine.mount(activeChar, state.traceDone.has(doneKey));
     updateAiContextLabel();
   }
 
@@ -647,7 +663,10 @@
     gBtn.classList.toggle("off", false);
     const played = await window.TraceEngine.playHint();
     if (!played) {
-      toast("Stroke data unavailable offline for this character");
+      const msg = "Stroke data unavailable offline for this character";
+      // A toast would be hidden behind the open sheet
+      if (traceSheet.open) setTraceStatus(msg, "err");
+      else toast(msg);
     }
   });
   document.getElementById("traceUndoBtn").addEventListener("click", () => {
@@ -655,6 +674,47 @@
   });
   document.getElementById("traceClearBtn").addEventListener("click", () => {
     if (window.TraceEngine) window.TraceEngine.clear();
+  });
+
+  // Trace sheet: borrows the Tracing tab's card, so the current tab is never left
+  const traceSheet = document.getElementById("traceSheet");
+  const traceCard = document.querySelector("#panel-trace .trace-wrap");
+  let pressedBackdrop = false;
+
+  function openTraceSheet(id, hideEn) {
+    if (!entryById.has(id) || traceSheet.open) return;
+    state.traceEntryId = id;
+    state.traceCharIndex = 0;
+    traceSheet.appendChild(traceCard);
+    document.getElementById("traceEn").classList.toggle("hidden", !!hideEn);
+    document.body.classList.add("sheet-open");
+    traceSheet.showModal(); // must be visible before the canvas is measured
+    renderTrace();
+  }
+
+  traceSheet.addEventListener("close", () => {
+    window.TraceEngine.mount(""); // stops hint animations
+    document.getElementById("traceEn").classList.remove("hidden");
+    document.getElementById("panel-trace").appendChild(traceCard);
+    document.body.classList.remove("sheet-open");
+    stopAllAudio();
+    updateAiContextLabel();
+  });
+  traceSheet.addEventListener("pointerdown", e => { pressedBackdrop = e.target === traceSheet; });
+  traceSheet.addEventListener("click", e => {
+    if (pressedBackdrop && e.target === traceSheet) traceSheet.close();
+  });
+  document.getElementById("traceCloseBtn").addEventListener("click", () => traceSheet.close());
+
+  document.getElementById("fcTraceBtn").addEventListener("click", () => {
+    const entry = state.fcPool[state.fcIndex];
+    if (entry) openTraceSheet(entry.id, !state.fcFlipped);
+  });
+  document.getElementById("quizTraceBtn").addEventListener("click", () => {
+    if (state.quizCurrent) openTraceSheet(state.quizCurrent.id, !state.quizAnswered);
+  });
+  document.getElementById("builderTraceBtn").addEventListener("click", () => {
+    if (state.builderCurrent && state.builderSolved) openTraceSheet(state.builderCurrent.id);
   });
 
   // Learned & Review
@@ -673,13 +733,18 @@
             <div class="pinyin-text">${esc(e.pinyin)}</div>
             <div class="en-text">${esc(e.en)}</div>
           </div>
-          <button type="button" class="btn btn-sm btn-warning" data-unmark-id="${e.id}">Unmark (Re-offer)</button>
+          <div class="entry-actions">
+            <button type="button" class="btn btn-sm" data-trace-id="${e.id}">Trace</button>
+            <button type="button" class="btn btn-sm btn-warning" data-unmark-id="${e.id}">Unmark (Re-offer)</button>
+          </div>
         </div>
       </div>
     `).join("");
   }
 
   document.getElementById("learnedList").addEventListener("click", (e) => {
+    const trace = e.target.closest("[data-trace-id]");
+    if (trace) openTraceSheet(trace.getAttribute("data-trace-id"));
     const btn = e.target.closest("[data-unmark-id]");
     if (!btn) return;
     setLearned(btn.getAttribute("data-unmark-id"), false);
